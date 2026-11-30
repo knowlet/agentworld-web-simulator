@@ -20,12 +20,18 @@ const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, m
 const UTF8 = new TextDecoder('utf-8');
 const responseByteLimit = 2_000_000;
 
+// Not a ProviderError. A stream can throw ProviderError itself, and the System
+// One caller maps every other body failure to one invalid-response error.
+class ResponseTooLargeError extends Error {
+  constructor() { super('response too large'); }
+}
+
 // One reader for the generator path and the direct System One evaluator.
 // Copy accepted bytes into a single buffer of at most responseByteLimit bytes
 // and skip empty chunks, so a small view cannot retain a larger backing store.
 // cancel() is started, not awaited: a pending or rejected cancel must not hang
 // the caller or replace the size error. The reader lock is released either way.
-async function readBoundedBytes(body: ReadableStream<Uint8Array>, provider: string): Promise<Uint8Array> {
+async function readBoundedBytes(body: ReadableStream<Uint8Array>): Promise<Uint8Array> {
   const reader = body.getReader();
   let buffer = new Uint8Array(0);
   let size = 0;
@@ -38,7 +44,7 @@ async function readBoundedBytes(body: ReadableStream<Uint8Array>, provider: stri
       const needed = size + n;
       if (needed > responseByteLimit) {
         void reader.cancel().catch(() => {});
-        throw new ProviderError(provider, 'response too large');
+        throw new ResponseTooLargeError();
       }
       if (buffer.byteLength < needed) {
         const capacity = Math.min(responseByteLimit, Math.max(needed, buffer.byteLength * 2));
@@ -197,13 +203,15 @@ export class Providers {
         throw new ProviderError('jev', `HTTP ${res.status}`);
       }
       // A body that fails after HTTP 200 used to fail inside res.json(), which
-      // this path reported as an invalid response. Keep that error.
+      // this path reported as an invalid response. Keep that error for every
+      // body failure except the size limit, including a ProviderError thrown
+      // by the stream.
       if (!res.body) throw new ProviderError('jev', 'invalid System One response');
       let data: unknown;
       try {
-        data = JSON.parse(UTF8.decode(await readBoundedBytes(res.body, 'jev')));
+        data = JSON.parse(UTF8.decode(await readBoundedBytes(res.body)));
       } catch (e) {
-        if (e instanceof ProviderError) throw e;
+        if (e instanceof ResponseTooLargeError) throw new ProviderError('jev', 'response too large');
         throw new ProviderError('jev', 'invalid System One response');
       }
       const parsed = systemOneResponse.safeParse(data);
@@ -250,7 +258,13 @@ export class Providers {
           throw new ProviderError(provider, `HTTP ${res.status}`);
         }
         if (!res.body) throw new ProviderError(provider, 'empty response');
-        const bytes = await readBoundedBytes(res.body, provider);
+        let bytes: Uint8Array;
+        try {
+          bytes = await readBoundedBytes(res.body);
+        } catch (e) {
+          if (e instanceof ResponseTooLargeError) throw new ProviderError(provider, 'response too large');
+          throw e;
+        }
         let data: unknown;
         try { data = JSON.parse(UTF8.decode(bytes)); }
         catch { throw new ProviderError(provider, 'invalid response JSON'); }

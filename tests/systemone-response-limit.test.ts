@@ -1,6 +1,6 @@
 import { test } from 'bun:test';
 import assert from 'node:assert/strict';
-import { Providers } from '../src/providers';
+import { ProviderError, Providers } from '../src/providers';
 import { loadConfig } from '../src/config';
 
 const limit = 2_000_000;
@@ -84,9 +84,14 @@ test('System One keeps the size error when cancel rejects', async () => {
 });
 
 test('System One maps a stream error after headers to an invalid response', async () => {
+  const encoded = new TextEncoder().encode(JSON.stringify(payload));
+  let pulls = 0;
   const stream = new ReadableStream<Uint8Array>({
-    start(controller) {
-      controller.enqueue(new TextEncoder().encode('{"answers":'));
+    pull(controller) {
+      if (pulls++ === 0) {
+        controller.enqueue(encoded);
+        return;
+      }
       controller.error(new Error('connection reset'));
     },
   });
@@ -95,34 +100,72 @@ test('System One maps a stream error after headers to an invalid response', asyn
   assert.equal(p.calls.length, 0);
 });
 
-test('System One does not retain backing buffers of accepted views', async () => {
+test('System One maps a body ProviderError to an invalid response', async () => {
   const encoded = new TextEncoder().encode(JSON.stringify(payload));
-  const refs: WeakRef<ArrayBuffer>[] = [];
-  let offset = 0;
-  let retained = false;
-  let checked = false;
+  let pulls = 0;
   const stream = new ReadableStream<Uint8Array>({
     pull(controller) {
-      // The read in progress can still see the chunk just returned and the one
-      // being pulled. Older one-byte and zero-byte views must already be gone.
-      if (!checked && refs.length >= 4) {
-        checked = true;
-        Bun.gc(true);
-        retained = refs.slice(0, -2).some(ref => ref.deref() !== undefined);
+      if (pulls++ === 0) {
+        controller.enqueue(encoded);
+        return;
       }
-      if (offset >= encoded.length) { controller.close(); return; }
-      const backing = new Uint8Array(32);
-      const empty = refs.length % 2 === 1;
-      refs.push(new WeakRef(backing.buffer));
-      if (empty) { controller.enqueue(backing.subarray(0, 0)); return; }
-      backing[0] = encoded[offset++]!;
-      controller.enqueue(backing.subarray(0, 1));
+      throw new ProviderError('jev', 'read interrupted', 429);
     },
   });
-  const p = provider(new Response(stream));
-  const result = await p.choices({}, questions);
-  assert.equal(result.decision?.choice, 'yes');
-  assert.equal(checked, true);
-  assert.equal(retained, false);
-  assert.ok(refs.length > 4);
+  const p = provider(new Response(stream, { status: 200 }));
+  await assert.rejects(p.choices({}, questions), (error: unknown) => {
+    assert.ok(error instanceof ProviderError);
+    assert.equal(error.message, 'jev: invalid System One response');
+    assert.equal(error.status, 502);
+    return true;
+  });
+  assert.equal(p.calls.length, 0);
+});
+
+test('System One does not retain backing buffers of accepted views', async () => {
+  const encoded = new TextEncoder().encode(JSON.stringify(payload));
+  // Larger than the cap, so a kept chunk buffer cannot pass the size check.
+  const backing = new Uint8Array(limit + 1);
+  const accepted: Uint8Array[] = [];
+  const copies: Uint8Array[] = [];
+  let next = 0;
+  const originalSet = Uint8Array.prototype.set;
+  Uint8Array.prototype.set = function (this: Uint8Array, src: ArrayLike<number>, offset?: number) {
+    if (src instanceof Uint8Array && src.byteLength > 0 && src.buffer === backing.buffer) copies.push(this);
+    return originalSet.call(this, src, offset);
+  };
+  try {
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (next >= encoded.length) { controller.close(); return; }
+        if (accepted.length % 2 === 1) {
+          const empty = backing.subarray(0, 0);
+          accepted.push(empty);
+          controller.enqueue(empty);
+          return;
+        }
+        const at = next;
+        backing[at] = encoded[next++]!;
+        const view = backing.subarray(at, at + 1);
+        accepted.push(view);
+        controller.enqueue(view);
+      },
+    });
+    const p = provider(new Response(stream));
+    const result = await p.choices({}, questions);
+    assert.equal(result.decision?.choice, 'yes');
+    assert.equal(p.calls.length, 1);
+  } finally {
+    Uint8Array.prototype.set = originalSet;
+  }
+  const nonempty = accepted.filter(view => view.byteLength > 0);
+  assert.equal(nonempty.length, encoded.length);
+  assert.ok(accepted.some(view => view.byteLength === 0));
+  assert.equal(copies.length, nonempty.length);
+  assert.ok(backing.buffer.byteLength > limit);
+  for (const view of nonempty) assert.equal(view.buffer, backing.buffer);
+  for (const dest of copies) {
+    assert.ok(dest.buffer.byteLength <= limit);
+    assert.notEqual(dest.buffer, backing.buffer);
+  }
 });

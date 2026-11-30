@@ -18,10 +18,11 @@ propagates.
 A direct System One body that fails to read after HTTP 200 throws
 `ProviderError` with reason `invalid System One response`. The server returns
 that to clients as `jev: invalid System One response`, the same failure
-`res.json()` produced. Choice validation, successful-call metrics, and failures
-that occur before a response are unchanged. The generator path keeps its own
-error strings. No request-input or dependency changes are included (separate
-PRs #5/#6).
+`res.json()` produced. A `ProviderError` thrown by the body is mapped to that
+same error. The size limit is a private error and is still `response too large`.
+Choice validation, successful-call metrics, and failures that occur before a
+response are unchanged. The generator path keeps its own error strings. No
+request-input or dependency changes are included (separate PRs #5/#6).
 
 Offline tests use injected synthetic responses, never a real provider:
 - Oversized valid JSON with absent or false-small Content-Length is rejected and
@@ -31,8 +32,12 @@ Offline tests use injected synthetic responses, never a real provider:
 - Valid JSON exactly at the limit succeeds.
 - Multibyte UTF-8 exceeds the byte cap even with fewer characters.
 - Malformed JSON and empty responses remain failures.
-- A stream error after HTTP 200 is an invalid System One response.
-- Accepted one-byte and zero-byte views do not keep their backing buffers alive.
+- A stream error after HTTP 200 is an invalid System One response. The first
+  read can deliver a complete payload; a failed later read is still that error.
+- A `ProviderError` thrown while reading the body is that same invalid-response
+  error (status 502), not the stream's own status or reason.
+- Accepted bytes are copied into a buffer of at most 2,000,000 bytes. That
+  buffer is not the chunk's backing buffer. Empty chunks are skipped.
 
 The reader's buffer stays within the cap. A transport can still allocate an
 oversized individual chunk before handing that chunk to the reader.
