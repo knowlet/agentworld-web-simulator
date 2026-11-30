@@ -17,15 +17,43 @@ export type Fetcher = (input: string | URL | Request, init?: RequestInit) => Pro
 
 // Browser-safe helpers: no Bun.sleep / Buffer in the shared provider path.
 const delay = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
-function concatBytes(parts: Uint8Array[]): Uint8Array {
-  let size = 0;
-  for (const part of parts) size += part.byteLength;
-  const out = new Uint8Array(size);
-  let offset = 0;
-  for (const part of parts) { out.set(part, offset); offset += part.byteLength; }
-  return out;
-}
 const UTF8 = new TextDecoder('utf-8');
+const responseByteLimit = 2_000_000;
+
+// One reader for the generator path and the direct System One evaluator.
+// Copy accepted bytes into a single buffer of at most responseByteLimit bytes
+// and skip empty chunks, so a small view cannot retain a larger backing store.
+// cancel() is started, not awaited: a pending or rejected cancel must not hang
+// the caller or replace the size error. The reader lock is released either way.
+async function readBoundedBytes(body: ReadableStream<Uint8Array>, provider: string): Promise<Uint8Array> {
+  const reader = body.getReader();
+  let buffer = new Uint8Array(0);
+  let size = 0;
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      const n = value.byteLength;
+      if (n === 0) continue;
+      const needed = size + n;
+      if (needed > responseByteLimit) {
+        void reader.cancel().catch(() => {});
+        throw new ProviderError(provider, 'response too large');
+      }
+      if (buffer.byteLength < needed) {
+        const capacity = Math.min(responseByteLimit, Math.max(needed, buffer.byteLength * 2));
+        const grown = new Uint8Array(capacity);
+        if (size > 0) grown.set(buffer.subarray(0, size));
+        buffer = grown;
+      }
+      buffer.set(value, size);
+      size = needed;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+  return buffer.byteLength === size ? buffer : buffer.slice(0, size);
+}
 
 function mockEvaluate(): Experimental_CompositionEvaluator {
   return async ({ state, questions }) => {
@@ -168,29 +196,16 @@ export class Providers {
         await res.body?.cancel();
         throw new ProviderError('jev', `HTTP ${res.status}`);
       }
-      // Match the generator path's byte cap before parsing provider JSON.
-      // Content-Length may be absent or inaccurate, so count streamed bytes.
+      // A body that fails after HTTP 200 used to fail inside res.json(), which
+      // this path reported as an invalid response. Keep that error.
       if (!res.body) throw new ProviderError('jev', 'invalid System One response');
-      const reader = res.body.getReader();
-      const chunks: Uint8Array[] = [];
-      let size = 0;
-      try {
-        while (true) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          size += value.byteLength;
-          if (size > 2_000_000) {
-            await reader.cancel();
-            throw new ProviderError('jev', 'response too large');
-          }
-          chunks.push(value);
-        }
-      } finally {
-        reader.releaseLock();
-      }
       let data: unknown;
-      try { data = JSON.parse(UTF8.decode(concatBytes(chunks))); }
-      catch { throw new ProviderError('jev', 'invalid System One response'); }
+      try {
+        data = JSON.parse(UTF8.decode(await readBoundedBytes(res.body, 'jev')));
+      } catch (e) {
+        if (e instanceof ProviderError) throw e;
+        throw new ProviderError('jev', 'invalid System One response');
+      }
       const parsed = systemOneResponse.safeParse(data);
       if (!parsed.success) throw new ProviderError('jev', 'invalid System One response');
       const answers: Experimental_CompositionEvaluation['answers'] = {};
@@ -235,15 +250,9 @@ export class Providers {
           throw new ProviderError(provider, `HTTP ${res.status}`);
         }
         if (!res.body) throw new ProviderError(provider, 'empty response');
-        const reader = res.body.getReader(); const chunks: Uint8Array[] = []; let size = 0;
-        while (true) {
-          const { done, value } = await reader.read(); if (done) break;
-          size += value.byteLength;
-          if (size > 2_000_000) { await reader.cancel(); throw new ProviderError(provider, 'response too large'); }
-          chunks.push(value);
-        }
+        const bytes = await readBoundedBytes(res.body, provider);
         let data: unknown;
-        try { data = JSON.parse(UTF8.decode(concatBytes(chunks))); }
+        try { data = JSON.parse(UTF8.decode(bytes)); }
         catch { throw new ProviderError(provider, 'invalid response JSON'); }
         const usage = data && typeof data === 'object' && 'usage' in data ? data.usage : undefined;
         const safeUsage = usage && typeof usage === 'object' ? Object.fromEntries(Object.entries(usage)
