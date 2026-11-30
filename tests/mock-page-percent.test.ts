@@ -86,7 +86,7 @@ test('renderer preserves the encoded text of undecodable mock titles', async () 
     const result = await world.page('https://fixture.example/%3Cscript%3E%FF');
     assert.equal(result.data.title, '%3Cscript%3E%FF');
     const html = renderToStaticMarkup(createElement(WorldView, { spec: result.spec }));
-    assert.ok(html.includes('%3Cscript%3E%FF'));
+    assert.equal(html.match(/<h1>([^<]*)<\/h1>/)?.[1], '%3Cscript%3E%FF');
     assert.ok(!html.includes('<script>'));
     assert.ok(!html.includes('href="https://'));
   } finally { store.close(); }

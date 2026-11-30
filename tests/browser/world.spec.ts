@@ -47,11 +47,13 @@ test('undecodable percent path supports direct navigation, explore, back and rel
     return route.continue();
   });
   await page.goto('/');
+  await expect(page.getByText('MOCK · NO MODEL CALLS')).toBeVisible();
   await page.getByRole('textbox', { name: 'Search or URL' }).fill('https://fixture.example/%FF');
   await page.getByRole('button', { name: 'Go', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('%FF');
   const firstUrl = page.url();
   await page.getByRole('link', { name: /Explore topic 1/ }).click();
+  expect(new URL(page.url()).searchParams.get('url')).toBe('https://fixture.example/%FF/topic-1');
   await expect(page.getByRole('heading', { level: 1 })).toHaveText('Explore topic 1');
   await page.getByRole('button', { name: 'Back', exact: true }).click();
   await expect(page).toHaveURL(firstUrl);
