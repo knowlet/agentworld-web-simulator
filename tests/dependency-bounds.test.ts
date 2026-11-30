@@ -27,7 +27,12 @@ for (const { name, schema, min, max, valid } of cases) {
   test(`${name}: oversized collection is rejected without reading its elements`, () => {
     const input = new Array(max + 1);
     let reads = 0;
-    Object.defineProperty(input, 0, { get() { reads++; return valid; } });
+    for (let index = 0; index <= max; index++) {
+      Object.defineProperty(input, index, {
+        enumerable: true,
+        get() { reads++; return valid; },
+      });
+    }
     expect(schema.safeParse(input).success).toBe(false);
     expect(reads).toBe(0);
   });
