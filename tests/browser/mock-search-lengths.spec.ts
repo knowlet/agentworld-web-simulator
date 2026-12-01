@@ -11,6 +11,7 @@ test('maximum-length Unicode mock search renders, navigates, and reloads', async
     return route.continue();
   });
   await page.goto('/');
+  await expect(page.getByText('MOCK · NO MODEL CALLS')).toBeVisible();
   await page.getByRole('textbox', { name: 'Search or URL' }).fill(query);
   await page.getByRole('button', { name: 'Go', exact: true }).click();
   await expect(page.getByRole('heading', { level: 1 })).toHaveText(query);

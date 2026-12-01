@@ -121,7 +121,13 @@ test('HTTP search accepts valid long queries and rejects over-limit input', asyn
     const twoHundredBody = await twoHundred.json();
     assert.ok(twoHundredBody.data.results[0].url.includes('/_sha256/'));
     assert.equal((await openPage(twoHundredBody.data.results[0].url, twoHundredBody.data.results[0].title)).status, 200);
-    assert.equal((await openPage(twoHundredBody.data.results[0].url)).status, 200);
+    const freshUrl = twoHundredBody.data.results[1].url;
+    const fresh = await openPage(freshUrl);
+    assert.equal(fresh.status, 200);
+    const freshPage = await fresh.json();
+    assert.equal(freshPage.cached, false);
+    const pathTitle = new URL(freshUrl).pathname.split('/').filter(Boolean).pop();
+    assert.equal(freshPage.data.title, pathTitle);
 
     const literal = await send(LITERAL_CHINESE);
     assert.equal(literal.status, 200);

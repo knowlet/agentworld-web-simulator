@@ -80,6 +80,22 @@ test('HTTP page accepts percent paths and preserves navigation and cached identi
   } finally { store.close(); }
 });
 
+test('mock page trims leading encoded whitespace before the title cap', async () => {
+  const { store, world } = harness();
+  try {
+    const segment = `${'%20'.repeat(100)}${'x'.repeat(200)}`;
+    const first = await world.page(`https://fixture.example/${segment}`);
+    assert.equal(first.cached, false);
+    assert.equal(first.data.title, 'x'.repeat(200));
+    const cached = await world.page(first.data.url);
+    assert.equal(cached.cached, true);
+    assert.equal(cached.data.title, first.data.title);
+    const eaten = await world.page(`https://fixture.example/${'%20'.repeat(200)}x`);
+    assert.equal(eaten.cached, false);
+    assert.equal(eaten.data.title, 'x');
+  } finally { store.close(); }
+});
+
 test('renderer preserves the encoded text of undecodable mock titles', async () => {
   const { store, world } = harness();
   try {

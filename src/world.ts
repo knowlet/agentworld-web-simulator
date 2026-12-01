@@ -44,7 +44,9 @@ function literalResultSlug(query: string): string | undefined {
 function decodeMockTitle(segment: string): string {
   // URL parsing permits percent sequences that are not valid UTF-8. They are
   // still usable navigation targets; keep their encoded display text intact.
-  try { return decodeURIComponent(segment); }
+  // Trim before the title cap: the page schema trims too, so leading encoded
+  // spaces must not consume the 200-unit budget.
+  try { return decodeURIComponent(segment).trim(); }
   catch { return segment; }
 }
 
