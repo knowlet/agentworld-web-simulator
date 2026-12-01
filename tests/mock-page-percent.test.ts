@@ -41,7 +41,7 @@ for (const segment of ['%', '%2', '%GG', '%FF', '%C3%28', '%ED%A0%80', 'hello%20
 for (const [segment, title] of [
   ['ocean', 'ocean'], ['deep%20sea', 'deep sea'],
   ['%E6%B5%B7%F0%9F%8C%8A', '海🌊'], ['%2520', '%20'],
-  ['%2F', '/'], ['', 'fixture.example'],
+  ['%2F', '/'], ['', 'fixture.example'], ['%20', 'fixture.example'],
 ]) {
   test(`mock page keeps existing title decoding for ${segment || '(root)'}`, async () => {
     const { store, world } = harness();

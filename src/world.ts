@@ -91,7 +91,7 @@ export class World {
         const policy: Policy = await this.providers.pagePolicy(context, taskSignal);
         taskSignal?.throwIfAborted();
         const draft = mock ? {
-          title: bounded(ctx || decodeMockTitle(new URL(url).pathname.split('/').filter(Boolean).pop() || host), MAX_PAGE_TITLE),
+          title: bounded(ctx || decodeMockTitle(new URL(url).pathname.split('/').filter(Boolean).pop() || host) || host, MAX_PAGE_TITLE),
           siteName: host, summary: bounded(`A fictional observation at ${url}.`, MAX_PAGE_SUMMARY), imageAlt: 'Simulated scene — no external image loaded',
           sections: [
             { heading: 'Overview', kind: 'text' as const, body: `This is a deterministic MOCK fixture for ${url}. No external model has been called.` },
