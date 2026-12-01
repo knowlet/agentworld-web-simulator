@@ -41,6 +41,15 @@ function literalResultSlug(query: string): string | undefined {
   return encoded;
 }
 
+function decodeMockTitle(segment: string): string {
+  // URL parsing permits percent sequences that are not valid UTF-8. They are
+  // still usable navigation targets; keep their encoded display text intact.
+  // Trim before the title cap: the page schema trims too, so leading encoded
+  // spaces must not consume the 200-unit budget.
+  try { return decodeURIComponent(segment).trim(); }
+  catch { return segment; }
+}
+
 export class World {
   private flights = new SharedFlights();
   private siteTails = new Map<string, Promise<unknown>>();
@@ -82,7 +91,7 @@ export class World {
         const policy: Policy = await this.providers.pagePolicy(context, taskSignal);
         taskSignal?.throwIfAborted();
         const draft = mock ? {
-          title: bounded(ctx || decodeURIComponent(new URL(url).pathname.split('/').filter(Boolean).pop() || host), MAX_PAGE_TITLE),
+          title: bounded(ctx || decodeMockTitle(new URL(url).pathname.split('/').filter(Boolean).pop() || host) || host, MAX_PAGE_TITLE),
           siteName: host, summary: bounded(`A fictional observation at ${url}.`, MAX_PAGE_SUMMARY), imageAlt: 'Simulated scene — no external image loaded',
           sections: [
             { heading: 'Overview', kind: 'text' as const, body: `This is a deterministic MOCK fixture for ${url}. No external model has been called.` },
