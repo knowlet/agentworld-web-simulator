@@ -16,6 +16,7 @@ import { Providers } from '../src/providers';
 import { World } from '../src/world';
 import { createApp, listen } from '../src/server';
 import { WorldView } from '../ui/registry';
+import { chooseAnswers } from './fixtures/choices';
 
 const config = () => loadConfig({ APP_MODE: 'mock', WORLD_DB: ':memory:' });
 const fixture: PageDraft = {
@@ -28,38 +29,6 @@ function harness() {
   const c = config(); const store = new Store(':memory:', namespace(c));
   const providers = new Providers(c, async () => { throw new Error('Network forbidden in fixture mode'); });
   return { store, providers, world: new World(store, providers) };
-}
-function choose(questions: Record<string, { criteria: Record<string, unknown> }>, state: any = {}) {
-  const selected = Array.isArray(state.selected_elements) ? state.selected_elements : [];
-  const byId = new Map(selected.map((item: any) => [item.id, item]));
-  return {
-    answers: Object.fromEntries(Object.entries(questions).map(([name, q]) => {
-      const keys = Object.keys(q.criteria); let choice = keys[0]!;
-      if (name === 'root') choice = keys.find(k => k !== 'unavailable') ?? choice;
-      else if (name.startsWith('select_')) choice = keys.find(k => k.startsWith('use:')) ?? (keys.includes('1') ? '1' : choice);
-      else if (name.startsWith('parent_')) {
-        const child: any = byId.get(name.slice('parent_'.length));
-        const text = String(child?.content || '').toLowerCase();
-        if (child?.type === 'Link') {
-          const wanted = text.includes('related search') ? 'related'
-            : text.includes('outgoing navigation') ? 'outgoing'
-            : 'search result';
-          choice = Object.entries(q.criteria).find(([key, description]) => {
-            const parent: any = byId.get(key.split(':', 1)[0]);
-            return parent?.type === 'Links' && String(description).toLowerCase().includes(wanted);
-          })?.[0] ?? choice;
-        } else {
-          choice = keys.find(key => (byId.get(key.split(':', 1)[0]) as any)?.type === 'Surface') ?? choice;
-        }
-      } else if (name.startsWith('order_')) choice = keys.includes('1') ? '1' : choice;
-      return [name, {
-        type: 'choice' as const,
-        choice,
-        confidence: 1,
-        probabilities: Object.fromEntries(keys.map(k => [k, k === choice ? 1 : 0])),
-      }];
-    })),
-  };
 }
 function liveProvider(handler: (url: string, body: any, init: RequestInit) => Response | Promise<Response>) {
   const c = { ...config(), mode: 'live' as const, jevBase: 'https://api.typesafe.ai/v1', jevKey: 'private-jev-key', jevModel: 'jev-latest', key: 'private-openai-key' };
@@ -133,7 +102,7 @@ test('direct TypeSafe /systemone adapter satisfies json-render evaluator contrac
     assert.equal(headers.Authorization, 'Bearer private-jev-key');
     assert.equal(body.model, 'jev-latest');
     assert.equal(body.questions.layout.type, 'choice');
-    return Response.json(choose(body.questions, body.state));
+    return Response.json(chooseAnswers(body.questions, body.state));
   });
   assert.equal((await p.pagePolicy({ url: 'https://a.org/' })).source, 'jev');
   assert.equal(p.calls.filter(c => c.provider === 'jev').length, 1);
@@ -148,7 +117,7 @@ test('direct TypeSafe evaluator rejects out-of-catalog decisions instead of fall
 });
 test('official experimental_composeSpec performs bounded select/layout evaluations', async () => {
   const p = liveProvider((url, body) => {
-    if (url.endsWith('/systemone')) return Response.json(choose(body.questions, body.state));
+    if (url.endsWith('/systemone')) return Response.json(chooseAnswers(body.questions, body.state));
     throw new Error('unexpected provider');
   });
   const page = normalizePage(fixture, 'https://a.org/', policy);
@@ -201,7 +170,7 @@ test('generator overload retry is bounded to one additional attempt', async () =
 });
 test('simultaneous cache misses share generation; a failure remains retryable', async () => {
   let generations = 0; let fail = true;
-  const p = liveProvider((url, body) => url.endsWith('/systemone') ? Response.json(choose(body.questions, body.state)) : (() => { throw new Error('unexpected network'); })());
+  const p = liveProvider((url, body) => url.endsWith('/systemone') ? Response.json(chooseAnswers(body.questions, body.state)) : (() => { throw new Error('unexpected network'); })());
   p.pagePolicy = async () => policy;
   p.page = async () => { generations++; await new Promise(r => setTimeout(r, 10)); if (fail) throw new Error('fixture failure'); return fixture; };
   const store = new Store(':memory:', 'dedup'); const world = new World(store, p);
