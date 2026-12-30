@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { canonicalUrl } from './domain';
+import { canonicalUrl, SearchInputError } from './domain';
 import type { World } from './world';
 import { ProviderError } from './providers';
 
@@ -90,7 +90,7 @@ export function createApp(world: World) {
             try {
               return json(200, await world.search(parsed.data.query, req.signal));
             } catch (error) {
-              if (error instanceof Error && error.message === 'Search must contain 1–500 characters') {
+              if (error instanceof SearchInputError) {
                 throw new HttpError(400, error.message);
               }
               throw error;

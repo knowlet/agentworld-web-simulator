@@ -1,6 +1,6 @@
 import type { Spec } from '@json-render/core';
 import { SharedFlights } from './shared-flight';
-import { canonicalUrl, normalizePage, normalizeSearch, type CompositionInfo, type Context, type Page, type Search, type Result, type Policy, type Site } from './domain';
+import { canonicalUrl, normalizePage, normalizeSearch, SearchInputError, type CompositionInfo, type Context, type Page, type Search, type Result, type Policy, type Site } from './domain';
 import { composePage, composeSearch } from './composer';
 import { Providers } from './providers';
 import { key, type WorldStore } from './storage';
@@ -107,7 +107,10 @@ export class World {
   }
   async search(input: string, signal?: AbortSignal): Promise<Result<SearchDocument>> {
     const query = input.trim().replace(/\s+/g, ' ');
-    if (!query || query.length > 500) throw new Error('Search must contain 1–500 characters');
+    if (!query || query.length > 500) throw new SearchInputError('Search must contain 1–500 characters');
+    // TextEncoder replaces a lone surrogate with U+FFFD when hashing;
+    // reject malformed strings before lookup, not after a cache hit or provider call.
+    if (/[\uD800-\uDFFF]/u.test(query)) throw new SearchInputError('Search must contain valid Unicode characters');
     const result = await this.materialize<SearchArtifact>('search', query, async (taskSignal) => {
       const mock = this.providers.config.mode === 'mock';
       const policy = await this.providers.searchPolicy(query, taskSignal);
