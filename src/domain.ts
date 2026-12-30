@@ -2,6 +2,9 @@ import { z } from 'zod';
 import type { Spec } from '@json-render/core';
 
 export const VERSION = 'page-v2-official-jev';
+
+/** Invalid user search input, before any observation is materialized. */
+export class SearchInputError extends Error {}
 export const layouts = ['article', 'docs', 'forum', 'product', 'home'] as const;
 export const palettes = ['neutral', 'blue', 'warm', 'dark'] as const;
 export const intents = ['research', 'howto', 'comparison', 'discussion', 'general'] as const;

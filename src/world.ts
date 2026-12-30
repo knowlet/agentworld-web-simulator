@@ -1,6 +1,6 @@
 import type { Spec } from '@json-render/core';
 import { SharedFlights } from './shared-flight';
-import { canonicalUrl, normalizePage, normalizeSearch, type CompositionInfo, type Context, type Page, type Search, type Result, type Policy, type Site } from './domain';
+import { canonicalUrl, normalizePage, normalizeSearch, SearchInputError, type CompositionInfo, type Context, type Page, type Search, type Result, type Policy, type Site } from './domain';
 import { composePage, composeSearch } from './composer';
 import { Providers } from './providers';
 import { key, type WorldStore } from './storage';
@@ -45,9 +45,9 @@ export class World {
   private flights = new SharedFlights();
   private siteTails = new Map<string, Promise<unknown>>();
   constructor(readonly store: WorldStore, readonly providers: Providers) {}
-  private async materialize<T>(kind: string, identity: string, generate: (signal?: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<CachedResult<T>> {
+  private async materialize<T>(kind: string, k: string, generate: (signal?: AbortSignal) => Promise<T>, signal?: AbortSignal): Promise<CachedResult<T>> {
     signal?.throwIfAborted();
-    const started = Date.now(); const k = key(identity); const id = `${kind}:${k}`;
+    const started = Date.now(); const id = `${kind}:${k}`;
     let data = this.store.get<T>(kind, k); let cached = data !== undefined;
     if (data === undefined) {
       if (this.flights.has(id)) cached = true;
@@ -70,7 +70,7 @@ export class World {
   }
   async page(urlInput: string, fromInput = '', ctx = '', signal?: AbortSignal): Promise<Result<Page>> {
     const url = canonicalUrl(urlInput); const from = fromInput ? canonicalUrl(fromInput) : undefined;
-    const result = await this.materialize<PageArtifact>('page', url, async (taskSignal) => {
+    const result = await this.materialize<PageArtifact>('page', key(url), async (taskSignal) => {
       const host = new URL(url).hostname;
       const previousTail = this.siteTails.get(host) ?? Promise.resolve();
       const task = previousTail.catch(() => {}).then(async () => {
@@ -107,8 +107,11 @@ export class World {
   }
   async search(input: string, signal?: AbortSignal): Promise<Result<SearchDocument>> {
     const query = input.trim().replace(/\s+/g, ' ');
-    if (!query || query.length > 500) throw new Error('Search must contain 1–500 characters');
-    const result = await this.materialize<SearchArtifact>('search', query, async (taskSignal) => {
+    if (!query || query.length > 500) throw new SearchInputError('Search must contain 1–500 characters');
+    // TextEncoder replaces a lone surrogate with U+FFFD when hashing;
+    // reject malformed strings before lookup, not after a cache hit or provider call.
+    if (/[\uD800-\uDFFF]/u.test(query)) throw new SearchInputError('Search must contain valid Unicode characters');
+    const generate = async (taskSignal?: AbortSignal): Promise<SearchArtifact> => {
       const mock = this.providers.config.mode === 'mock';
       const policy = await this.providers.searchPolicy(query, taskSignal);
       taskSignal?.throwIfAborted();
@@ -135,7 +138,16 @@ export class World {
       const document: SearchDocument = { ...normalizeSearch(draft), query, policy };
       const composed = await composeSearch(query, document, this.providers.compositionEvaluator(), this.providers.config, taskSignal);
       return { document, ...composed };
-    }, signal);
+    };
+    const searchKey = key(query);
+    let result = await this.materialize('search', searchKey, generate, signal);
+    if (result.data.document.query !== query) {
+      // Older live builds could persist malformed UTF-16 at the same UTF-8
+      // digest as a valid query. Preserve immutable history, but never serve
+      // it as another query. A non-hex key cannot collide with a normal digest.
+      result = await this.materialize('search', `unicode-recovery:${searchKey}`, generate, signal);
+      if (result.data.document.query !== query) throw new Error('Search cache identity mismatch');
+    }
     return { ...result, data: result.data.document, spec: result.data.spec, composition: result.data.composition };
   }
 }

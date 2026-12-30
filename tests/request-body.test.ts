@@ -104,3 +104,32 @@ test('body: localhost streamed rejection preserves the HTTP response and later r
     assert.deepEqual(queries, ['synthetic']);
   } finally { await running.stop(); }
 });
+
+for (const invalid of [[0x80], [0xc0, 0xaf], [0xed, 0xa0, 0x80], [0xf4, 0x90, 0x80, 0x80], [0xe2, 0x82]]) {
+  test(`body: rejects invalid UTF-8 before dispatch: ${invalid.join(',')}`, async () => {
+    const { app, queries } = fixture();
+    const input = request([encode('{"query":"A'), Uint8Array.from(invalid), encode('B"}')]);
+    const rejected = await app(input.req);
+    assert.equal(rejected.status, 400);
+    assert.deepEqual(await rejected.json(), { error: 'Invalid JSON' });
+    assert.deepEqual(queries, []);
+    assert.equal(input.stream.locked, false);
+    const valid = request([encode('{"query":"A\uFFFDB"}')]);
+    assert.equal((await app(valid.req)).status, 200);
+    assert.deepEqual(queries, ['A\uFFFDB']);
+  });
+}
+
+test('body: real loopback rejects invalid UTF-8, preserves valid replacement character', async () => {
+  const { app, queries } = fixture(); const running = listen(app, 0);
+  try {
+    const bytes = Uint8Array.from([...encode('{"query":"A'), 0x80, ...encode('B"}')]);
+    const post = (body: Uint8Array<ArrayBuffer>) => fetch(running.base + '/api/search', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body,
+    });
+    assert.equal((await post(bytes)).status, 400);
+    assert.deepEqual(queries, []);
+    assert.equal((await post(encode('{"query":"A\uFFFDB"}'))).status, 200);
+    assert.deepEqual(queries, ['A\uFFFDB']);
+  } finally { await running.stop(); }
+});
