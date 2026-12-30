@@ -47,7 +47,7 @@ async function parseJsonBody(req: Request): Promise<unknown> {
       }
     } finally { reader.releaseLock(); }
   }
-  try { return JSON.parse(new TextDecoder().decode(bytes.subarray(0, size))); }
+  try { return JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes.subarray(0, size))); }
   catch { throw new HttpError(400, 'Invalid JSON'); }
 }
 
